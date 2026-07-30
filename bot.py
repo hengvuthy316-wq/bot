@@ -16,7 +16,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 សួស្តី! ខ្ញុំជា AI Assistant & Group Admin Bot!\n\n"
         "🤖 អាចសួរសំណួរខ្ញុំបាន ខ្ញុំនឹងប្រើ Gemini AI ឆ្លើយជូន!\n"
-        "🛡️ ខ្ញុំចាំជួយ Admin លុប Spam Link របស់សមាជិកធម្មតា។"
+        "🛡️ ខ្ញុំចាំជួយ Admin លុប Spam Link (ទាំងក្នុងអត្ថបទ និងក្នុង File/Caption) របស់សមាជិកធម្មតា។"
     )
 
 async def welcome_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -26,10 +26,11 @@ async def welcome_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
-    if not message or not message.text:
+    if not message:
         return
 
-    text = message.text
+    # យកអត្ថបទចេញពី Message ធម្មតា ឬ ពី Caption របស់ File/Photo/Video
+    text_content = message.text or message.caption or ""
     chat_type = message.chat.type
 
     # --- Feature A: Anti-Spam Link in Groups (Excluding Admins) ---
@@ -48,31 +49,30 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             except Exception as e:
                 logging.error(f"Error checking admin status: {e}")
 
-        # 3. បើ "មិនមែនជា Admin" ហើយផ្ញើ Link -> DELETE ភ្លាម!
-        if not is_admin:
-            # ចាប់ Link (.com, .net, http, t.me, @channel)
-            if re.search(r'(https?://\S+|t\.me/\S+|\b[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|@[a-zA-Z0-9_]{5,})', text):
+        # 3. បើ "មិនមែនជា Admin" ហើយមាន Link (ក្នុង Text ឬ File Caption) -> DELETE ភ្លាម!
+        if not is_admin and text_content:
+            if re.search(r'(https?://\S+|t\.me/\S+|\b[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|@[a-zA-Z0-9_]{5,})', text_content):
                 try:
                     await message.delete()
                     user_mention = message.from_user.mention_html() if message.from_user else "សមាជិក"
                     warning = await message.chat.send_message(
-                        f"⚠️ {user_mention} ហាមសមាជិកធម្មតាផ្ញើ Link Spam ក្នុង Group នេះ!",
+                        f"⚠️ {user_mention} ហាមសមាជិកធម្មតាផ្ញើ Link Spam (ក្នុងអត្ថបទ ឬជាមួយ File) ក្នុង Group នេះ!",
                         parse_mode="HTML"
                     )
                     return
                 except Exception as e:
-                    logging.error(f"Failed to delete spam link: {e}")
+                    logging.error(f"Failed to delete spam link/file: {e}")
 
     # --- Feature B: AI Assistant with Gemini ---
     is_private = chat_type == "private"
-    is_mentioned = context.bot.username and f"@{context.bot.username}" in text
+    is_mentioned = context.bot.username and text_content and f"@{context.bot.username}" in text_content
 
     if is_private or is_mentioned:
         if not ai_client:
             await message.reply_text("❌ សូមទោស! មិនទាន់បានកំណត់ GEMINI_API_KEY ទេ។")
             return
 
-        prompt = text.replace(f"@{context.bot.username}", "").strip() if is_mentioned else text
+        prompt = text_content.replace(f"@{context.bot.username}", "").strip() if is_mentioned else text_content
 
         try:
             await message.chat.send_action(action="typing")
@@ -91,7 +91,9 @@ def main():
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new_member))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    # ទទួល Message គ្រប់ប្រភេទ (Text, Document, Photo, Video...)
+    app.add_handler(MessageHandler(filters.ALL & ~filters.COMMAND, handle_message))
 
     print("✅ Bot is running...")
     app.run_polling(poll_interval=1.0)
