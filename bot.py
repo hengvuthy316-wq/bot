@@ -5,31 +5,25 @@ from google import genai
 from telegram import Update
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 
-# Logging setup
 logging.basicConfig(level=logging.INFO)
 
-# Get Tokens from Railway Environment Variables
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
-# Setup Gemini AI Client
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-# 1. Command /start
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 សួស្តី! ខ្ញុំជា AI Assistant & Group Admin Bot!\n\n"
         "🤖 អាចសួរសំណួរខ្ញុំបាន ខ្ញុំនឹងប្រើ Gemini AI ឆ្លើយជូន!\n"
-        "🛡️ ខ្ញុំក៏ចាំជួយ Admin លុប Spam Link ក្នុង Group ផងដែរ។"
+        "🛡️ ខ្ញុំចាំជួយ Admin លុប Spam Link របស់សមាជិកធម្មតា។"
     )
 
-# 2. Group Welcome Message for New Members
 async def welcome_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     for member in update.message.new_chat_members:
         welcome_text = f"👋 ស្វាគមន៍មកកាន់ Group ពួកយើង, {member.mention_html()}!"
         await update.message.reply_html(welcome_text)
 
-# 3. Handle Messages (AI Chat + Anti-Spam Link)
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
     if not message or not message.text:
@@ -38,22 +32,30 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = message.text
     chat_type = message.chat.type
 
-    # --- Feature A: Anti-Spam Link in Groups ---
+    # --- Feature A: Anti-Spam Link in Groups (Excluding Admins) ---
     if chat_type in ["group", "supergroup"]:
-        # Regex to detect links (http, https, t.me)
-        if re.search(r'(https?://\S+|t\.me/\S+)', text):
-            try:
-                await message.delete()
-                warning = await message.chat.send_message(
-                    f"⚠️ {message.from_user.mention_html()} ហាមផ្ញើ Link Spam ក្នុង Group នេះ!",
-                    parse_mode="HTML"
-                )
-                return
-            except Exception as e:
-                logging.error(f"Failed to delete spam link: {e}")
+        # 1. ឆែកមើលថាអ្នកផ្ញើជា Admin/Owner ឬអត់?
+        user_id = message.from_user.id
+        chat_id = message.chat.id
+        member = await context.bot.get_chat_member(chat_id, user_id)
+        
+        is_admin = member.status in ["administrator", "creator"]
+
+        # 2. បើ "មិនមែនជា Admin" ហើយផ្ញើ Link -> DELETE ភ្លាម!
+        if not is_admin:
+            # ចាប់ Link គ្រប់ប្រភេទ (.com, .net, http, t.me, @channel)
+            if re.search(r'(https?://\S+|t\.me/\S+|\b[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|@[a-zA-Z0-9_]{5,})', text):
+                try:
+                    await message.delete()
+                    warning = await message.chat.send_message(
+                        f"⚠️ {message.from_user.mention_html()} ហាមសមាជិកធម្មតាផ្ញើ Link Spam ក្នុង Group នេះ!",
+                        parse_mode="HTML"
+                    )
+                    return
+                except Exception as e:
+                    logging.error(f"Failed to delete spam link: {e}")
 
     # --- Feature B: AI Assistant with Gemini ---
-    # Reply if Private Chat OR if Mentioned in Group
     is_private = chat_type == "private"
     is_mentioned = context.bot.username and f"@{context.bot.username}" in text
 
@@ -62,7 +64,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text("❌ សូមទោស! មិនទាន់បានកំណត់ GEMINI_API_KEY ទេ។")
             return
 
-        # Clean prompt text if mentioned
         prompt = text.replace(f"@{context.bot.username}", "").strip() if is_mentioned else text
 
         try:
@@ -77,7 +78,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text("❌ មានបញ្ហាក្នុងការភ្ជាប់ទៅកាន់ AI!")
 
 def main():
-    print("🤖 Starting AI Assistant & Admin Bot...")
+    print("🤖 Starting Bot...")
     app = Application.builder().token(BOT_TOKEN).build()
 
     app.add_handler(CommandHandler("start", start))
