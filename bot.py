@@ -34,21 +34,29 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     # --- Feature A: Anti-Spam Link in Groups (Excluding Admins) ---
     if chat_type in ["group", "supergroup"]:
-        # 1. ឆែកមើលថាអ្នកផ្ញើជា Admin/Owner ឬអត់?
-        user_id = message.from_user.id
-        chat_id = message.chat.id
-        member = await context.bot.get_chat_member(chat_id, user_id)
-        
-        is_admin = member.status in ["administrator", "creator"]
+        is_admin = False
 
-        # 2. បើ "មិនមែនជា Admin" ហើយផ្ញើ Link -> DELETE ភ្លាម!
+        # 1. បើផ្ញើក្នុងនាម Group ឬ Anonymous Admin
+        if message.sender_chat and message.sender_chat.id == message.chat.id:
+            is_admin = True
+        # 2. បើផ្ញើក្នុងនាម Account ផ្ទាល់ខ្លួន -> ឆែកមើល Status Admin
+        elif message.from_user:
+            try:
+                member = await context.bot.get_chat_member(message.chat.id, message.from_user.id)
+                if member.status in ["administrator", "creator"]:
+                    is_admin = True
+            except Exception as e:
+                logging.error(f"Error checking admin status: {e}")
+
+        # 3. បើ "មិនមែនជា Admin" ហើយផ្ញើ Link -> DELETE ភ្លាម!
         if not is_admin:
-            # ចាប់ Link គ្រប់ប្រភេទ (.com, .net, http, t.me, @channel)
+            # ចាប់ Link (.com, .net, http, t.me, @channel)
             if re.search(r'(https?://\S+|t\.me/\S+|\b[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|@[a-zA-Z0-9_]{5,})', text):
                 try:
                     await message.delete()
+                    user_mention = message.from_user.mention_html() if message.from_user else "សមាជិក"
                     warning = await message.chat.send_message(
-                        f"⚠️ {message.from_user.mention_html()} ហាមសមាជិកធម្មតាផ្ញើ Link Spam ក្នុង Group នេះ!",
+                        f"⚠️ {user_mention} ហាមសមាជិកធម្មតាផ្ញើ Link Spam ក្នុង Group នេះ!",
                         parse_mode="HTML"
                     )
                     return
