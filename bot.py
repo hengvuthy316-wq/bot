@@ -1,7 +1,9 @@
 import os
 import re
 import logging
-from datetime import datetime, timedelta
+import asyncio
+import threading
+from http.server import HTTPServer, BaseHTTPRequestHandler
 from google import genai
 from google.genai import types
 from telegram import Update
@@ -9,12 +11,33 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 
 logging.basicConfig(level=logging.INFO)
 
+# ------------------------------------------------------------------------------
+# 🌐 DUMMY DOCKER/RENDER HEALTH CHECK HTTP SERVER
+# ------------------------------------------------------------------------------
+class HealthCheckHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-type", "text/plain")
+        self.end_headers()
+        self.wfile.write(b"OK - Admin Bot is running")
+
+def start_health_check_server():
+    port = int(os.environ.get("PORT", 8000))
+    server = HTTPServer(("0.0.0.0", port), HealthCheckHandler)
+    logging.info(f"🌐 Health check HTTP server listening on port {port}")
+    server.serve_forever()
+
+# Start HTTP server in a background daemon thread for Render port scanning
+threading.Thread(target=start_health_check_server, daemon=True).start()
+
+# ------------------------------------------------------------------------------
+# 🔑 CONFIGURATION & AI CLIENT
+# ------------------------------------------------------------------------------
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
-# រក្សាទុកចំនួន Warn របស់សមាជិក (In-memory storage)
 warn_records = {}
 
 GROUP_CONTEXT = """
@@ -22,7 +45,6 @@ GROUP_CONTEXT = """
 - ឆ្លើយតបជាភាសាខ្មែរ គួរសម ត្រឹមត្រូវ និងទាក់ទងនឹងប្រធានបទ Group!
 """
 
-# Helper function ឆែក Admin
 async def check_if_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     message = update.message
     if not message or message.chat.type not in ["group", "supergroup"]:
@@ -38,7 +60,6 @@ async def check_if_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 # 🛡️ ADMIN COMMANDS
 # ------------------------------------------------------------------------------
 
-# 1. /ban @username (ឬ Reply លើសារគេ)
 async def cmd_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_if_admin(update, context):
         await update.message.reply_text("❌ មានតែ Admin ទេដែលមានសិទ្ធិប្រើ Command នេះ!")
@@ -47,8 +68,8 @@ async def cmd_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
     target_user = None
     if update.message.reply_to_message:
         target_user = update.message.reply_to_message.from_user
-    elif context.args:
-        target_user = update.message.mentions[0] if update.message.mentions else None
+    elif context.args and update.message.mentions:
+        target_user = update.message.mentions[0]
 
     if not target_user:
         await update.message.reply_text("⚠️ សូម Reply លើសារសមាជិក ឬ Mention @username ដើម្បី Ban!")
@@ -60,7 +81,6 @@ async def cmd_ban(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"❌ មិនអាច Ban បានទេ: {e}")
 
-# 2. /mute @username 10m (ឬ Reply លើសារគេ)
 async def cmd_mute(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_if_admin(update, context):
         await update.message.reply_text("❌ មានតែ Admin ទេដែលមានសិទ្ធិប្រើ Command នេះ!")
@@ -76,12 +96,12 @@ async def cmd_mute(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("⚠️ សូម Reply លើសារ ឬ Mention @username ឧទាហរណ៍: `/mute @user 10m`", parse_mode="Markdown")
         return
 
-    # កំណត់រយះពេល Mute (Default 10 នាទី)
     duration_minutes = 10
     for arg in context.args:
         if arg.endswith("m") and arg[:-1].isdigit():
             duration_minutes = int(arg[:-1])
 
+    from datetime import datetime, timedelta
     until_time = datetime.now() + timedelta(minutes=duration_minutes)
 
     try:
@@ -96,7 +116,6 @@ async def cmd_mute(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await update.message.reply_text(f"❌ មិនអាច Mute បានទេ: {e}")
 
-# 3. /warn @username (គ្រប់ ៣ ដង Auto-Ban)
 async def cmd_warn(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await check_if_admin(update, context):
         await update.message.reply_text("❌ មានតែ Admin ទេដែលមានសិទ្ធិប្រើ Command នេះ!")
@@ -129,23 +148,17 @@ async def cmd_warn(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_html(f"⚠️ {target_user.mention_html()} ត្រូវបានព្រមាន ({current_warns}/3)! ប្រសិនបើគ្រប់ ៣ ដងនឹងត្រូវ Auto-Ban!")
 
-# 4. /admin (ហៅ Admin ទាំងអស់មកជួយ)
 async def cmd_call_admin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.message.chat.type not in ["group", "supergroup"]:
         return
 
     try:
         admins = await context.bot.get_chat_administrators(update.message.chat.id)
-        admin_mentions = []
-        for admin in admins:
-            if not admin.user.is_bot:
-                admin_mentions.append(admin.user.mention_html())
-
+        admin_mentions = [admin.user.mention_html() for admin in admins if not admin.user.is_bot]
         mention_text = "🚨 **អាសន្ន! សមាជិកបានហៅ Admin:**\n" + ", ".join(admin_mentions)
         await update.message.reply_html(mention_text)
     except Exception as e:
         await update.message.reply_text(f"❌ មិនអាចហៅ Admin បានទេ: {e}")
-
 
 # ------------------------------------------------------------------------------
 # 🤖 GENERAL HANDLERS
@@ -213,6 +226,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await message.reply_text("❌ មានបញ្ហាក្នុងការភ្ជាប់ទៅកាន់ AI!")
 
 def main():
+    # Explicitly set event loop for Python 3.14+ compatibility on Render
+    try:
+        loop = asyncio.get_event_loop()
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
     print("🤖 Starting Bot...")
     app = Application.builder().token(BOT_TOKEN).build()
 
