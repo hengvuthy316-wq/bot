@@ -7,7 +7,7 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, fil
 logging.basicConfig(level=logging.INFO)
 
 # Get token from Railway variables
-BOT_TOKEN = os.environ["8860440489:AAEGTVotwlkuWE56ghRnIN8jch1cEiU1c4Y"]
+BOT_TOKEN = os.environ["BOT_TOKEN"]
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("👋 សួស្តី JBlack! Bot ដើរ 24/7 លើ Railway ហើយ! 🚀")
