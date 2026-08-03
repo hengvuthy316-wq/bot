@@ -346,15 +346,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # ── ១. Reply ភ្លាមៗ ជាមុន ─────────────────────────────────────────
             placeholder = await message.reply_text("🤔...")
 
-            # ── ២. ហៅ Gemini API (មាន Key Rotation) ────────────────────────────────
+            # ── ២. ហៅ Gemini API — Try Key ទាំងអស់ ────────────────────────────
             response = None
             last_error = None
-            for attempt in range(len(GEMINI_KEYS) or 1):
+            total_keys = len(GEMINI_KEYS)
+
+            for attempt in range(total_keys):
                 try:
-                    ai_client = get_ai_client()
-                    if not ai_client:
+                    client = get_ai_client()
+                    if not client:
                         break
-                    response = ai_client.models.generate_content(
+                    response = client.models.generate_content(
                         model="gemini-2.5-flash",
                         contents=prompt,
                         config=types.GenerateContentConfig(
@@ -362,31 +364,32 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             max_output_tokens=200,
                         )
                     )
-                    break  # សម្រើច! មិនត្រូវ Rotate
+                    break  # ✅ Success!
+
                 except Exception as e:
                     last_error = e
-                    err_str = str(e).lower()
-                    # Rate limit / quota error → Rotate key
-                    if any(x in err_str for x in ["quota", "rate", "429", "limit", "exhausted"]):
-                        logging.warning(f"⚠️ Key #{current_key_index+1} rate limited! Rotating...")
+                    logging.warning(f"Key #{current_key_index+1} failed: {e}")
+                    # Rotate to next key and try again (any error)
+                    if total_keys > 1:
                         rotate_key()
-                    else:
-                        raise  # Error ពិត → មិន Rotate
 
             if not response:
-                raise Exception(last_error or "No API keys available")
+                err_msg = str(last_error)[:80] if last_error else "No keys"
+                logging.error(f"All keys failed: {err_msg}")
+                await placeholder.edit_text(f"❌ AI បរាជ័យ! ({err_msg})")
+                return
 
-            # ── ៣. Edit + Track bot_msg_id សម្រាប់ Delete ───────────────────────
+            # ── ៣. Edit + Track bot_msg_id ──────────────────────────────────────
             await placeholder.edit_text(response.text)
-            # Save bot reply ID into tracker so we can delete it later
             for entry in user_ask_tracker.get(user_id, []):
                 if entry["user_msg_id"] == message.message_id:
                     entry["bot_msg_id"] = placeholder.message_id
                     break
+
         except Exception as e:
-            logging.error(f"Gemini Error: {e}")
+            logging.error(f"Unexpected error: {e}")
             try:
-                await placeholder.edit_text("❌ AI មានបញ្ហា! សម្រាកមក!")
+                await placeholder.edit_text("❌ Error!")
             except Exception:
                 pass
 
