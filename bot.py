@@ -41,9 +41,10 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 import time
 
 warn_records = {}
-user_ask_tracker: dict[int, list[float]] = {}  # user_id → [timestamps]
+# user_id → list of (timestamp, user_msg_id, bot_msg_id)
+user_ask_tracker: dict[int, list[dict]] = {}
 
-RATE_LIMIT = 4        # max questions
+RATE_LIMIT = 5        # max questions
 RATE_WINDOW = 60      # per 60 seconds
 
 LAZY_REPLIES = [
@@ -284,30 +285,59 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         user_id = message.from_user.id if message.from_user else 0
         now = time.time()
         history = user_ask_tracker.get(user_id, [])
-        # Keep only timestamps within the window
-        history = [t for t in history if now - t < RATE_WINDOW]
-        history.append(now)
+        # Keep only entries within the window
+        history = [e for e in history if now - e["ts"] < RATE_WINDOW]
+        # Add current message
+        history.append({"ts": now, "user_msg_id": message.message_id, "bot_msg_id": None})
         user_ask_tracker[user_id] = history
 
         if len(history) > RATE_LIMIT:
             import random
-            await message.reply_text(random.choice(LAZY_REPLIES))
+            chat_id = message.chat.id
+            # Delete ALL tracked user messages + bot replies
+            for entry in history:
+                try:
+                    await context.bot.delete_message(chat_id, entry["user_msg_id"])
+                except Exception:
+                    pass
+                if entry["bot_msg_id"]:
+                    try:
+                        await context.bot.delete_message(chat_id, entry["bot_msg_id"])
+                    except Exception:
+                        pass
+            # Reset tracker
+            user_ask_tracker[user_id] = []
+            await message.chat.send_message(
+                f"⚠️ {message.from_user.mention_html() if message.from_user else 'សមាជិក'} {random.choice(LAZY_REPLIES)}",
+                parse_mode="HTML"
+            )
             return
         # ─────────────────────────────────────────────────────────────────────
 
         prompt = text_content.replace(f"@{bot_username}", "").strip() if is_mentioned else text_content
 
         try:
-            await message.chat.send_action(action="typing")
+            # ── ១. Reply ភ្លាមៗ ជាមុន ─────────────────────────────────────────
+            placeholder = await message.reply_text("🤔...")
+
+            # ── ២. ហៅ Gemini API ───────────────────────────────────────────────
             response = ai_client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     system_instruction=GROUP_CONTEXT,
-                    max_output_tokens=200,  # ខ្លី! មិនលើស ~150 ពាក្យ
+                    max_output_tokens=200,
+                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                 )
             )
-            await message.reply_text(response.text)
+
+            # ── ៣. Edit + Track bot_msg_id សម្រាប់ Delete ───────────────────────
+            await placeholder.edit_text(response.text)
+            # Save bot reply ID into tracker so we can delete it later
+            for entry in user_ask_tracker.get(user_id, []):
+                if entry["user_msg_id"] == message.message_id:
+                    entry["bot_msg_id"] = placeholder.message_id
+                    break
         except Exception as e:
             logging.error(f"Gemini Error: {e}")
             await message.reply_text("❌ មានបញ្ហាក្នុងការភ្ជាប់ទៅកាន់ AI!")
