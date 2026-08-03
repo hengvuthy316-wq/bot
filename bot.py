@@ -303,7 +303,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     is_mentioned = bot_username and text_content and f"@{bot_username}" in text_content
 
     if is_private or is_mentioned:
-        if not ai_client:
+        if not GEMINI_KEYS:
             await message.reply_text("❌ សូមទោស! មិនទាន់បានកំណត់ GEMINI_API_KEY ទេ។")
             return
 
