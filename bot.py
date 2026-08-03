@@ -188,21 +188,54 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_type = message.chat.type
     bot_username = context.bot.username
 
-    # Anti-Spam Link for Members
+    # ── Anti-Spam: Groups only ────────────────────────────────────────────────
     if chat_type in ["group", "supergroup"]:
         is_admin = await check_if_admin(update, context)
-        if not is_admin and text_content:
-            clean_text = text_content.replace(f"@{bot_username}", "") if bot_username else text_content
-            if re.search(r'(https?://\S+|t\.me/\S+|\b[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|@[a-zA-Z0-9_]{5,})', clean_text):
-                try:
-                    await message.delete()
-                    user_mention = message.from_user.mention_html() if message.from_user else "សមាជិក"
-                    await message.chat.send_message(f"⚠️ {user_mention} ហាមសមាជិកធម្មតាផ្ញើ Link Spam!", parse_mode="HTML")
-                    return
-                except Exception as e:
-                    logging.error(f"Failed to delete link: {e}")
 
-    # AI Chat
+        if not is_admin:
+            user_mention = message.from_user.mention_html() if message.from_user else "សមាជិក"
+            deleted = False
+
+            # 1️⃣ Block dangerous file types (exe, rar, zip, pdf, apk, bat, etc.)
+            BLOCKED_EXTENSIONS = {
+                "exe", "rar", "zip", "7z", "tar", "gz",
+                "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+                "apk", "ipa", "bat", "sh", "cmd", "msi", "dmg",
+                "mp3", "mp4", "mkv", "avi", "mov",
+            }
+            if message.document:
+                file_name = (message.document.file_name or "").lower()
+                ext = file_name.rsplit(".", 1)[-1] if "." in file_name else ""
+                if ext in BLOCKED_EXTENSIONS:
+                    try:
+                        await message.delete()
+                        await message.chat.send_message(
+                            f"🚫 {user_mention} ហាមផ្ញើ File <b>.{ext}</b> ក្នុង Group!",
+                            parse_mode="HTML"
+                        )
+                        deleted = True
+                    except Exception as e:
+                        logging.error(f"Failed to delete file: {e}")
+
+            # 2️⃣ Block spam links (http, t.me, @username) — skip if already deleted
+            if not deleted and text_content:
+                clean_text = text_content.replace(f"@{bot_username}", "") if bot_username else text_content
+                # Match URLs and @mentions but NOT the bot itself
+                if re.search(r'(https?://\S+|t\.me/\S+|@[a-zA-Z0-9_]{5,})', clean_text):
+                    try:
+                        await message.delete()
+                        await message.chat.send_message(
+                            f"⚠️ {user_mention} ហាមសមាជិកធម្មតាផ្ញើ Link/Username ក្នុង Group!",
+                            parse_mode="HTML"
+                        )
+                        return
+                    except Exception as e:
+                        logging.error(f"Failed to delete link: {e}")
+
+            if deleted:
+                return
+
+    # ── AI Chat ───────────────────────────────────────────────────────────────
     is_private = chat_type == "private"
     is_mentioned = bot_username and text_content and f"@{bot_username}" in text_content
 
@@ -224,6 +257,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logging.error(f"Gemini Error: {e}")
             await message.reply_text("❌ មានបញ្ហាក្នុងការភ្ជាប់ទៅកាន់ AI!")
+
 
 def main():
     # Explicitly set event loop for Python 3.14+ compatibility on Render
