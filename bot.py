@@ -41,8 +41,12 @@ ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 warn_records = {}
 
 GROUP_CONTEXT = """
-អ្នកគឺជា AI ជំនួយការផ្លូវការរបស់ Group Telegram នេះ!
-- ឆ្លើយតបជាភាសាខ្មែរ គួរសម ត្រឹមត្រូវ និងទាក់ទងនឹងប្រធានបទ Group!
+អ្នកជា AI Assistant ក្នុង Group Telegram។
+ច្បាប់សំខាន់ ៖
+- ឆ្លើយខ្លី មិនលើស ២-៣ ប្រយោគ
+- ចំទៅ គ្មាន Intro គ្មាន Outro
+- ប្រើភាសាខ្មែរ ងាយយល់
+- ហាមមាន bullet point វែងៗ
 """
 
 async def check_if_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -266,7 +270,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             response = ai_client.models.generate_content(
                 model="gemini-2.5-flash",
                 contents=prompt,
-                config=types.GenerateContentConfig(system_instruction=GROUP_CONTEXT)
+                config=types.GenerateContentConfig(
+                    system_instruction=GROUP_CONTEXT,
+                    max_output_tokens=200,  # ខ្លី! មិនលើស ~150 ពាក្យ
+                )
             )
             await message.reply_text(response.text)
         except Exception as e:
