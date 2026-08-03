@@ -38,7 +38,21 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
 
+import time
+
 warn_records = {}
+user_ask_tracker: dict[int, list[float]] = {}  # user_id → [timestamps]
+
+RATE_LIMIT = 4        # max questions
+RATE_WINDOW = 60      # per 60 seconds
+
+LAZY_REPLIES = [
+    "ខ្ជិលឆ្លើយហើយ! 😤 សួរច្រើនពេក ស្ងប់ចិត្តបន្ដិចជាមុន!",
+    "ណ្ហា~ ខ្ញុំពុំមែន ChatGPT ឥតគិតថ្លៃ ២៤/៧ ទេ! 😒 សម្រាកបន្ដិច!",
+    "OK OK ឈប់សួរ! 🙄 ខ្ញុំក៏ត្រូវការ break ដែរ!",
+    "ចុះ... Google ទំនេរជាង 😴 ទៅសួរ Google ចុះ!",
+    "AI ក៏នឿយ! 😵 មមាញឹកហើយ ម៉ោះ!",
+]
 
 GROUP_CONTEXT = """
 អ្នកជា AI ក្នុង Group — វ័យក្មេង កំប្លែង ហ៊ាន និយាយ ខ្លឹម។
@@ -265,6 +279,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not ai_client:
             await message.reply_text("❌ សូមទោស! មិនទាន់បានកំណត់ GEMINI_API_KEY ទេ។")
             return
+
+        # ── Rate limit check ──────────────────────────────────────────────────
+        user_id = message.from_user.id if message.from_user else 0
+        now = time.time()
+        history = user_ask_tracker.get(user_id, [])
+        # Keep only timestamps within the window
+        history = [t for t in history if now - t < RATE_WINDOW]
+        history.append(now)
+        user_ask_tracker[user_id] = history
+
+        if len(history) > RATE_LIMIT:
+            import random
+            await message.reply_text(random.choice(LAZY_REPLIES))
+            return
+        # ─────────────────────────────────────────────────────────────────────
 
         prompt = text_content.replace(f"@{bot_username}", "").strip() if is_mentioned else text_content
 
