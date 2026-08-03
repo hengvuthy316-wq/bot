@@ -31,12 +31,38 @@ def start_health_check_server():
 threading.Thread(target=start_health_check_server, daemon=True).start()
 
 # ------------------------------------------------------------------------------
-# 🔑 CONFIGURATION & AI CLIENT
+# 🔑 CONFIGURATION & AI CLIENT (Multi-Key Rotation)
 # ------------------------------------------------------------------------------
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
-ai_client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+# ក្នុង Render Environment Variables ដាក់ ៖
+# GEMINI_API_KEY_1=xxx
+# GEMINI_API_KEY_2=xxx  (អាច Backup)
+# GEMINI_API_KEY_3=xxx  (អាច Backup)
+# ...
+GEMINI_KEYS = [
+    k for k in [
+        os.environ.get("GEMINI_API_KEY_1") or os.environ.get("GEMINI_API_KEY"),
+        os.environ.get("GEMINI_API_KEY_2"),
+        os.environ.get("GEMINI_API_KEY_3"),
+        os.environ.get("GEMINI_API_KEY_4"),
+        os.environ.get("GEMINI_API_KEY_5"),
+    ] if k  # លើក None/empty
+]
+
+current_key_index = 0  # ត្រកី Key ត្រូវប្រើប្រាស់
+
+def get_ai_client():
+    """Get current active Gemini client"""
+    if not GEMINI_KEYS:
+        return None
+    return genai.Client(api_key=GEMINI_KEYS[current_key_index])
+
+def rotate_key():
+    """Switch to next available key"""
+    global current_key_index
+    current_key_index = (current_key_index + 1) % len(GEMINI_KEYS)
+    logging.warning(f"🔄 Rotated to Gemini Key #{current_key_index + 1}")
 
 import time
 
@@ -320,15 +346,35 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
             # ── ១. Reply ភ្លាមៗ ជាមុន ─────────────────────────────────────────
             placeholder = await message.reply_text("🤔...")
 
-            # ── ២. ហៅ Gemini API ───────────────────────────────────────────────
-            response = ai_client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=GROUP_CONTEXT,
-                    max_output_tokens=200,
-                )
-            )
+            # ── ២. ហៅ Gemini API (មាន Key Rotation) ────────────────────────────────
+            response = None
+            last_error = None
+            for attempt in range(len(GEMINI_KEYS) or 1):
+                try:
+                    ai_client = get_ai_client()
+                    if not ai_client:
+                        break
+                    response = ai_client.models.generate_content(
+                        model="gemini-2.5-flash",
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=GROUP_CONTEXT,
+                            max_output_tokens=200,
+                        )
+                    )
+                    break  # សម្រើច! មិនត្រូវ Rotate
+                except Exception as e:
+                    last_error = e
+                    err_str = str(e).lower()
+                    # Rate limit / quota error → Rotate key
+                    if any(x in err_str for x in ["quota", "rate", "429", "limit", "exhausted"]):
+                        logging.warning(f"⚠️ Key #{current_key_index+1} rate limited! Rotating...")
+                        rotate_key()
+                    else:
+                        raise  # Error ពិត → មិន Rotate
+
+            if not response:
+                raise Exception(last_error or "No API keys available")
 
             # ── ៣. Edit + Track bot_msg_id សម្រាប់ Delete ───────────────────────
             await placeholder.edit_text(response.text)
