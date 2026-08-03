@@ -363,7 +363,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=GROUP_CONTEXT,
-                            max_output_tokens=200,
+                            max_output_tokens=500,  # ខ្មែរ ១ អក្សរ = ច្រើន Token → ត្រូវការ 500+
                         )
                     )
                     break  # ✅ Success!
