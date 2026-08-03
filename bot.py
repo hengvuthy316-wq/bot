@@ -198,10 +198,25 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             # 1️⃣ Block dangerous file types (exe, rar, zip, pdf, apk, bat, etc.)
             BLOCKED_EXTENSIONS = {
-                "exe", "rar", "zip", "7z", "tar", "gz",
-                "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
-                "apk", "ipa", "bat", "sh", "cmd", "msi", "dmg",
-                "mp3", "mp4", "mkv", "avi", "mov",
+                # Executables
+                "exe", "com", "msi", "dmg", "app", "deb", "rpm",
+                # Scripts
+                "bat", "cmd", "sh", "ps1", "vbs", "vbe", "js", "jse",
+                "wsf", "wsh", "hta", "scr", "pif", "lnk", "reg",
+                # Archives
+                "rar", "zip", "7z", "tar", "gz", "bz2", "xz", "cab",
+                # Mobile
+                "apk", "ipa", "xapk",
+                # Java
+                "jar", "class",
+                # System/Library
+                "dll", "sys", "drv", "so", "dylib",
+                # Documents (often used for macro attacks)
+                "pdf", "doc", "docx", "docm",
+                "xls", "xlsx", "xlsm",
+                "ppt", "pptx", "pptm",
+                # Media
+                "mp3", "mp4", "mkv", "avi", "mov", "flv", "wmv",
             }
             if message.document:
                 file_name = (message.document.file_name or "").lower()
