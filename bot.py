@@ -327,7 +327,6 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 config=types.GenerateContentConfig(
                     system_instruction=GROUP_CONTEXT,
                     max_output_tokens=200,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
                 )
             )
 
@@ -340,7 +339,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     break
         except Exception as e:
             logging.error(f"Gemini Error: {e}")
-            await message.reply_text("❌ មានបញ្ហាក្នុងការភ្ជាប់ទៅកាន់ AI!")
+            try:
+                await placeholder.edit_text("❌ AI មានបញ្ហា! សម្រាកមក!")
+            except Exception:
+                pass
 
 
 def main():
